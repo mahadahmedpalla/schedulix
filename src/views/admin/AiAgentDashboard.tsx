@@ -5,6 +5,7 @@ import { processAiPrompt } from "../../services/aiAgent.ts";
 import type { AIAction } from "../../services/aiAgent.ts";
 import { Bot, Send, Calendar, AlertTriangle, Trash2, CalendarPlus, Edit2, CheckCircle } from "lucide-react";
 
+// Admin dashboard for AI-assisted schedule actions
 export const AiAgentDashboard = () => {
     const { user, batch_id, role } = useAuth();
     
