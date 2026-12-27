@@ -232,7 +232,7 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
             : Boolean(openrouterKey.trim());
 
     const geminiKeyMode = geminiKey.trim().startsWith("AQ.")
-        ? "Vertex Express (AQ.)"
+        ? "Gemini Key (AQ.)"
         : geminiKey.trim().startsWith("AIza")
         ? "AI Studio (AIza)"
         : geminiKey.trim().length > 0

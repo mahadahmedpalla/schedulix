@@ -293,23 +293,24 @@ async function executeToolCall(
 
 /**
  * Supports BOTH:
- * - Vertex AI Express Mode API keys (starting with `AQ.`) -> aiplatform.googleapis.com
- * - Google AI Studio API keys (starting with `AIza`) -> generativelanguage.googleapis.com
+ * - Google AI Studio / Gemini Developer API keys (`AQ.` or `AIza`) -> generativelanguage.googleapis.com
+ * - Vertex AI Express Mode API keys (`AQ.`) -> aiplatform.googleapis.com (automatic fallback)
  */
 async function callGeminiGenerateContent(
     apiKey: string,
     modelId: string,
     payload: Record<string, any>
 ): Promise<any> {
-    const isVertexExpress = apiKey.startsWith("AQ.");
+    const isAqKey = apiKey.startsWith("AQ.");
 
-    const candidateUrls = isVertexExpress
+    const candidateUrls = isAqKey
         ? [
-              `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
-              `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`,
+              `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(modelId)}:generateContent`,
+              `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${encodeURIComponent(modelId)}:generateContent`,
           ]
         : [
-              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`,
           ];
 
     let lastError = "";
@@ -320,6 +321,7 @@ async function callGeminiGenerateContent(
             method: "POST",
             headers: {
                 "Content-Type": "application/json",
+                "x-goog-api-key": apiKey,
             },
             body: JSON.stringify(payload),
         });
@@ -331,8 +333,8 @@ async function callGeminiGenerateContent(
         const errText = await res.text();
         lastError = `Gemini API Error (${res.status}): ${errText.slice(0, 300)}`;
 
-        // Only retry alternate API version if 404 (model not found on v1, try v1beta1)
-        if (res.status !== 404) {
+        // If AI Studio rejected an AQ. key (401/403/404), fall back to Vertex Express endpoints
+        if (res.status !== 401 && res.status !== 403 && res.status !== 404) {
             break;
         }
     }
