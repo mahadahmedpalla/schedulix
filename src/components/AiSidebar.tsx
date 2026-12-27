@@ -8,6 +8,7 @@ import {
     X,
     ChevronDown,
     ChevronRight,
+    ChevronLeft,
     ArrowUp,
     Check,
     CheckCircle2,
@@ -16,15 +17,20 @@ import {
     Search,
     Copy,
     Bot,
-    Shield,
+    History,
+    Trash2,
+    Info,
+    Cpu,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.tsx";
 import {
     AGENT_MODELS,
+    DEFAULT_MODEL_ID,
     runSchedulixAgent,
     type AgentActionStep,
     type AgentModelOption,
     type ChatMessage,
+    type ConversationThread,
 } from "../services/agentEngine.ts";
 import { getToolsForRole } from "../services/agentTools.ts";
 import "./AiSidebar.css";
@@ -34,10 +40,71 @@ interface AiSidebarProps {
     onClose: () => void;
 }
 
+type DrawerView = "closed" | "history" | "settings";
+
 const MODEL_STORAGE_KEY = "schedulix_ai_model_id";
 
+function getConvStorageKey(userId: string) {
+    return `schedulix_ai_conversations_${userId}`;
+}
+
+function getActiveConvStorageKey(userId: string) {
+    return `schedulix_ai_active_conv_${userId}`;
+}
+
+function createEmptyThread(): ConversationThread {
+    const now = Date.now();
+    return {
+        id: `conv_${now}_${Math.random().toString(36).slice(2, 6)}`,
+        title: "New Chat",
+        createdAt: now,
+        updatedAt: now,
+        messages: [],
+    };
+}
+
+function loadThreads(userId: string): ConversationThread[] {
+    try {
+        const raw = localStorage.getItem(getConvStorageKey(userId));
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+            return parsed.filter((t) => t && typeof t.id === "string" && Array.isArray(t.messages));
+        }
+    } catch {
+        // ignore corrupted storage
+    }
+    return [];
+}
+
+function saveThreads(userId: string, threads: ConversationThread[]) {
+    try {
+        // Keep up to 40 most recent conversations
+        const trimmed = threads.slice(0, 40);
+        localStorage.setItem(getConvStorageKey(userId), JSON.stringify(trimmed));
+    } catch {
+        // ignore quota issues
+    }
+}
+
+function formatRelativeAge(ts: number): string {
+    const diffMs = Math.max(0, Date.now() - ts);
+    const mins = Math.floor(diffMs / 60000);
+    if (mins < 1) return "now";
+    if (mins < 60) return `${mins}m`;
+    const hours = Math.floor(mins / 60);
+    if (hours < 24) return `${hours}h`;
+    const days = Math.floor(hours / 24);
+    return `${days}d`;
+}
+
+function makeTitleFromPrompt(prompt: string): string {
+    const cleaned = prompt.replace(/\s+/g, " ").trim();
+    if (cleaned.length <= 36) return cleaned;
+    return cleaned.slice(0, 36).trimEnd() + "...";
+}
+
 function renderFormattedText(text: string) {
-    // Lightweight, safe markdown renderer for bold, inline code, and bullet lists
     const lines = text.split("\n");
     const elements: React.ReactNode[] = [];
     let listItems: string[] = [];
@@ -98,20 +165,25 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
     const toolCount = getToolsForRole(role).length;
 
     const [expanded, setExpanded] = useState(false);
-    const [showSettings, setShowSettings] = useState(false);
+    const [drawerView, setDrawerView] = useState<DrawerView>("closed");
     const [showModelPicker, setShowModelPicker] = useState(false);
     const [modelSearch, setModelSearch] = useState("");
     const [hoveredModel, setHoveredModel] = useState<AgentModelOption | null>(null);
 
     const [selectedModelId, setSelectedModelId] = useState<string>(() => {
-        return localStorage.getItem(MODEL_STORAGE_KEY) || AGENT_MODELS[0].id;
+        const saved = localStorage.getItem(MODEL_STORAGE_KEY);
+        if (saved && AGENT_MODELS.some((m) => m.id === saved)) return saved;
+        return DEFAULT_MODEL_ID;
     });
 
     const [geminiKey, setGeminiKey] = useState<string>(() => localStorage.getItem("gemini_api_key") || "");
     const [openrouterKey, setOpenrouterKey] = useState<string>(() => localStorage.getItem("openrouter_api_key") || "");
     const [keysSavedFlash, setKeysSavedFlash] = useState(false);
 
-    const [messages, setMessages] = useState<ChatMessage[]>([]);
+    // Persistent conversation threads
+    const [threads, setThreads] = useState<ConversationThread[]>([]);
+    const [activeThreadId, setActiveThreadId] = useState<string>("");
+
     const [input, setInput] = useState("");
     const [isRunning, setIsRunning] = useState(false);
     const [liveSteps, setLiveSteps] = useState<AgentActionStep[]>([]);
@@ -121,19 +193,57 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
     const scrollRef = useRef<HTMLDivElement>(null);
     const popoverRef = useRef<HTMLDivElement>(null);
 
+    // Load user's saved conversations when user changes
+    useEffect(() => {
+        if (!user) return;
+        const stored = loadThreads(user.id);
+        if (stored.length > 0) {
+            setThreads(stored);
+            const savedActive = localStorage.getItem(getActiveConvStorageKey(user.id));
+            const match = stored.find((t) => t.id === savedActive);
+            setActiveThreadId(match ? match.id : stored[0].id);
+        } else {
+            const initial = createEmptyThread();
+            setThreads([initial]);
+            setActiveThreadId(initial.id);
+            saveThreads(user.id, [initial]);
+        }
+    }, [user?.id]);
+
+    // Sync activeThreadId to localStorage
+    useEffect(() => {
+        if (user && activeThreadId) {
+            localStorage.setItem(getActiveConvStorageKey(user.id), activeThreadId);
+        }
+    }, [user?.id, activeThreadId]);
+
+    const activeThread =
+        threads.find((t) => t.id === activeThreadId) || threads[0] || null;
+    const messages = activeThread?.messages || [];
+
     const selectedModel =
-        AGENT_MODELS.find((m) => m.id === selectedModelId) || AGENT_MODELS[0];
+        AGENT_MODELS.find((m) => m.id === selectedModelId) ||
+        AGENT_MODELS.find((m) => m.id === DEFAULT_MODEL_ID) ||
+        AGENT_MODELS[0];
 
     const activeProviderHasKey =
         selectedModel.provider === "gemini"
             ? Boolean(geminiKey.trim())
             : Boolean(openrouterKey.trim());
 
+    const geminiKeyMode = geminiKey.trim().startsWith("AQ.")
+        ? "Vertex Express (AQ.)"
+        : geminiKey.trim().startsWith("AIza")
+        ? "AI Studio (AIza)"
+        : geminiKey.trim().length > 0
+        ? "Custom Key"
+        : null;
+
     useEffect(() => {
         if (scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         }
-    }, [messages, liveSteps, isRunning]);
+    }, [messages.length, liveSteps, isRunning, activeThreadId]);
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -165,6 +275,14 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
 
     const suggestions = isPrivileged ? adminSuggestions : studentSuggestions;
 
+    const updateAndPersistThreads = (updater: (prev: ConversationThread[]) => ConversationThread[]) => {
+        setThreads((prev) => {
+            const next = updater(prev);
+            saveThreads(user.id, next);
+            return next;
+        });
+    };
+
     const handleSelectModel = (model: AgentModelOption) => {
         setSelectedModelId(model.id);
         localStorage.setItem(MODEL_STORAGE_KEY, model.id);
@@ -178,15 +296,47 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
         setKeysSavedFlash(true);
         setTimeout(() => {
             setKeysSavedFlash(false);
-            setShowSettings(false);
-        }, 700);
+            setDrawerView("closed");
+        }, 650);
     };
 
-    const handleNewChat = () => {
+    const handleNewConversation = () => {
         if (isRunning) return;
-        setMessages([]);
+        // If current active thread is already empty, just close drawer
+        if (activeThread && activeThread.messages.length === 0) {
+            setDrawerView("closed");
+            return;
+        }
+        const fresh = createEmptyThread();
+        updateAndPersistThreads((prev) => [fresh, ...prev]);
+        setActiveThreadId(fresh.id);
         setLiveSteps([]);
         setOpenActionMsgIds({});
+        setDrawerView("closed");
+    };
+
+    const handleSelectConversation = (threadId: string) => {
+        if (isRunning) return;
+        setActiveThreadId(threadId);
+        setOpenActionMsgIds({});
+        setDrawerView("closed");
+    };
+
+    const handleDeleteConversation = (e: React.MouseEvent, threadId: string) => {
+        e.stopPropagation();
+        if (isRunning) return;
+        updateAndPersistThreads((prev) => {
+            const remaining = prev.filter((t) => t.id !== threadId);
+            if (remaining.length === 0) {
+                const fresh = createEmptyThread();
+                setActiveThreadId(fresh.id);
+                return [fresh];
+            }
+            if (threadId === activeThreadId) {
+                setActiveThreadId(remaining[0].id);
+            }
+            return remaining;
+        });
     };
 
     const handleSend = async (promptOverride?: string) => {
@@ -194,9 +344,20 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
         if (!text || isRunning) return;
 
         if (!activeProviderHasKey) {
-            setShowSettings(true);
+            setDrawerView("settings");
             return;
         }
+
+        // Ensure we have a target thread
+        let targetId = activeThreadId;
+        if (!targetId || !threads.some((t) => t.id === targetId)) {
+            const fresh = createEmptyThread();
+            targetId = fresh.id;
+            updateAndPersistThreads((prev) => [fresh, ...prev]);
+            setActiveThreadId(targetId);
+        }
+
+        const priorHistory = [...messages];
 
         const userMsg: ChatMessage = {
             id: `u_${Date.now()}`,
@@ -205,8 +366,21 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
             timestamp: Date.now(),
         };
 
-        const priorHistory = [...messages];
-        setMessages((prev) => [...prev, userMsg]);
+        updateAndPersistThreads((prev) =>
+            prev
+                .map((t) => {
+                    if (t.id !== targetId) return t;
+                    const isFirstMsg = t.messages.length === 0;
+                    return {
+                        ...t,
+                        title: isFirstMsg ? makeTitleFromPrompt(text) : t.title,
+                        updatedAt: Date.now(),
+                        messages: [...t.messages, userMsg],
+                    };
+                })
+                .sort((a, b) => b.updatedAt - a.updatedAt)
+        );
+
         if (!promptOverride) setInput("");
         setIsRunning(true);
         setLiveSteps([]);
@@ -236,7 +410,13 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                 actions: result.actions,
             };
 
-            setMessages((prev) => [...prev, assistantMsg]);
+            updateAndPersistThreads((prev) =>
+                prev.map((t) =>
+                    t.id === targetId
+                        ? { ...t, updatedAt: Date.now(), messages: [...t.messages, assistantMsg] }
+                        : t
+                )
+            );
         } catch (err: any) {
             const errorMsg: ChatMessage = {
                 id: `e_${Date.now()}`,
@@ -246,7 +426,13 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                 actions: liveSteps.length > 0 ? [...liveSteps] : undefined,
                 error: true,
             };
-            setMessages((prev) => [...prev, errorMsg]);
+            updateAndPersistThreads((prev) =>
+                prev.map((t) =>
+                    t.id === targetId
+                        ? { ...t, updatedAt: Date.now(), messages: [...t.messages, errorMsg] }
+                        : t
+                )
+            );
         } finally {
             setIsRunning(false);
             setLiveSteps([]);
@@ -274,7 +460,7 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
         (m) =>
             m.name.toLowerCase().includes(modelSearch.toLowerCase()) ||
             m.id.toLowerCase().includes(modelSearch.toLowerCase()) ||
-            m.provider.toLowerCase().includes(modelSearch.toLowerCase())
+            m.group.toLowerCase().includes(modelSearch.toLowerCase())
     );
     const geminiModels = filteredModels.filter((m) => m.provider === "gemini");
     const openrouterModels = filteredModels.filter((m) => m.provider === "openrouter");
@@ -282,13 +468,16 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
 
     return (
         <aside className={`ai-sidebar ${expanded ? "expanded" : ""}`}>
-            {/* ── Header ── */}
-            <div className="ai-sidebar-header">
+            {/* ── Top Brand Strip ── */}
+            <div className="ai-sidebar-top">
                 <div className="ai-header-brand">
                     <div className="ai-brand-pill">
                         <Sparkles size={14} />
                         <span>AI</span>
-                        <span className="ai-status-dot" title={activeProviderHasKey ? "Connected" : "API key needed"} />
+                        <span
+                            className="ai-status-dot"
+                            title={activeProviderHasKey ? "Connected" : "API key needed"}
+                        />
                     </div>
                     <span className={`ai-role-pill ${isPrivileged ? "role-admin" : "role-student"}`}>
                         {role === "super_admin"
@@ -299,19 +488,39 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                     </span>
                 </div>
 
+                <button className="ai-icon-btn" onClick={onClose} title="Close AI sidebar">
+                    <X size={16} />
+                </button>
+            </div>
+
+            {/* ── Sub-Header: Conversation History Trigger + Action Icons ── */}
+            <div className="ai-sidebar-header">
+                <button
+                    type="button"
+                    className="ai-history-trigger"
+                    onClick={() => setDrawerView((v) => (v === "history" ? "closed" : "history"))}
+                    title="View past conversations"
+                >
+                    <History size={15} style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
+                    <span className="ai-history-trigger-title">
+                        {activeThread?.title || "New Chat"}
+                    </span>
+                    <ChevronRight size={14} style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
+                </button>
+
                 <div className="ai-header-actions">
                     <button
                         className="ai-icon-btn"
-                        onClick={handleNewChat}
+                        onClick={handleNewConversation}
                         title="New conversation"
                         disabled={isRunning}
                     >
                         <Plus size={16} />
                     </button>
                     <button
-                        className={`ai-icon-btn ${showSettings ? "active" : ""}`}
-                        onClick={() => setShowSettings((s) => !s)}
-                        title="API Keys & Agent Settings"
+                        className={`ai-icon-btn ${drawerView === "settings" ? "active" : ""}`}
+                        onClick={() => setDrawerView((v) => (v === "settings" ? "closed" : "settings"))}
+                        title="API Keys & Settings"
                     >
                         <Settings size={15} />
                     </button>
@@ -322,44 +531,160 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                     >
                         {expanded ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
                     </button>
-                    <button className="ai-icon-btn" onClick={onClose} title="Close AI sidebar">
-                        <X size={16} />
-                    </button>
                 </div>
             </div>
 
-            {/* ── Inline API Key Settings ── */}
-            {showSettings && (
-                <div className="ai-settings-drawer">
-                    <h4>AI Provider API Keys (stored locally in browser)</h4>
-                    <div className="ai-settings-field">
-                        <label>Google Gemini API Key</label>
-                        <input
-                            type="password"
-                            value={geminiKey}
-                            onChange={(e) => setGeminiKey(e.target.value)}
-                            placeholder="AIzaSy..."
-                        />
-                    </div>
-                    <div className="ai-settings-field">
-                        <label>OpenRouter API Key</label>
-                        <input
-                            type="password"
-                            value={openrouterKey}
-                            onChange={(e) => setOpenrouterKey(e.target.value)}
-                            placeholder="sk-or-v1-..."
-                        />
-                    </div>
-                    <div className="ai-settings-footer">
-                        <span className="ai-settings-hint">
-                            Active: {selectedModel.provider === "gemini" ? "Gemini" : "OpenRouter"}
-                        </span>
-                        <button className="btn btn-primary" style={{ padding: "0.35rem 0.75rem", fontSize: "0.75rem" }} onClick={handleSaveKeys}>
-                            {keysSavedFlash ? "Saved!" : "Save Keys"}
-                        </button>
-                    </div>
-                </div>
+            {/* ── Horizontal Slide-Out Drawer Backdrop ── */}
+            {drawerView !== "closed" && (
+                <div
+                    className="ai-drawer-backdrop"
+                    onClick={() => setDrawerView("closed")}
+                />
             )}
+
+            {/* ── Horizontal Slide-Out Drawer (Conversations + Settings) ── */}
+            <div className={`ai-slide-drawer ${drawerView !== "closed" ? "open" : ""}`}>
+                {drawerView === "settings" ? (
+                    <>
+                        <div className="ai-drawer-top">
+                            <button
+                                type="button"
+                                className="ai-drawer-back"
+                                onClick={() => setDrawerView("history")}
+                            >
+                                <ChevronLeft size={15} />
+                                <span>Conversations</span>
+                            </button>
+                            <button
+                                type="button"
+                                className="ai-icon-btn"
+                                onClick={() => setDrawerView("closed")}
+                                title="Close drawer"
+                            >
+                                <X size={15} />
+                            </button>
+                        </div>
+
+                        <div className="ai-drawer-settings-body">
+                            <div>
+                                <h4>AI Provider Settings</h4>
+                                <p className="ai-drawer-settings-desc" style={{ marginTop: "0.25rem" }}>
+                                    Keys are stored locally in your browser. Both Vertex Express (<code>AQ.</code>) and AI Studio (<code>AIza</code>) Gemini keys are supported automatically.
+                                </p>
+                            </div>
+
+                            <div className="ai-settings-field">
+                                <div className="ai-settings-label-row">
+                                    <label>Google Gemini API Key</label>
+                                    {geminiKeyMode && <span className="ai-key-badge">{geminiKeyMode}</span>}
+                                </div>
+                                <input
+                                    type="password"
+                                    value={geminiKey}
+                                    onChange={(e) => setGeminiKey(e.target.value)}
+                                    placeholder="AQ... or AIzaSy..."
+                                />
+                                <span className="ai-settings-note">
+                                    Auto-routes <code>AQ.</code> keys to Vertex AI Express and <code>AIza</code> keys to AI Studio.
+                                </span>
+                            </div>
+
+                            <div className="ai-settings-field">
+                                <div className="ai-settings-label-row">
+                                    <label>OpenRouter API Key</label>
+                                    {openrouterKey.trim() && <span className="ai-key-badge">Connected</span>}
+                                </div>
+                                <input
+                                    type="password"
+                                    value={openrouterKey}
+                                    onChange={(e) => setOpenrouterKey(e.target.value)}
+                                    placeholder="sk-or-v1-..."
+                                />
+                                <span className="ai-settings-note">
+                                    Powers free OpenRouter models like Nemotron 3 Ultra 550B and Nemotron 3.5 Super VL.
+                                </span>
+                            </div>
+
+                            <button
+                                type="button"
+                                className="btn btn-primary"
+                                style={{ width: "100%", marginTop: "0.25rem" }}
+                                onClick={handleSaveKeys}
+                            >
+                                {keysSavedFlash ? "Saved!" : "Save API Keys"}
+                            </button>
+                        </div>
+                    </>
+                ) : (
+                    <>
+                        <div className="ai-drawer-top">
+                            <button
+                                type="button"
+                                className="ai-icon-btn"
+                                onClick={() => setDrawerView("closed")}
+                                title="Close drawer"
+                            >
+                                <X size={16} />
+                            </button>
+                        </div>
+
+                        <button
+                            type="button"
+                            className="ai-new-chat-btn"
+                            onClick={handleNewConversation}
+                        >
+                            <Plus size={15} />
+                            <span>New Conversation</span>
+                        </button>
+
+                        <div className="ai-drawer-section-head">
+                            <span>Conversations</span>
+                            <span>{threads.length}</span>
+                        </div>
+
+                        <div className="ai-conv-list">
+                            {threads.map((thread) => (
+                                <div
+                                    key={thread.id}
+                                    role="button"
+                                    tabIndex={0}
+                                    className={`ai-conv-item ${thread.id === activeThreadId ? "active" : ""}`}
+                                    onClick={() => handleSelectConversation(thread.id)}
+                                    onKeyDown={(e) => {
+                                        if (e.key === "Enter") handleSelectConversation(thread.id);
+                                    }}
+                                >
+                                    <span className="ai-conv-title">{thread.title}</span>
+                                    <span className="ai-conv-meta">
+                                        <span className="ai-conv-age">
+                                            {formatRelativeAge(thread.updatedAt)}
+                                        </span>
+                                        <button
+                                            type="button"
+                                            className="ai-conv-del"
+                                            title="Delete conversation"
+                                            onClick={(e) => handleDeleteConversation(e, thread.id)}
+                                        >
+                                            <Trash2 size={13} />
+                                        </button>
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+
+                        <div className="ai-drawer-footer">
+                            <button
+                                type="button"
+                                className="ai-drawer-settings-btn"
+                                onClick={() => setDrawerView("settings")}
+                            >
+                                <Settings size={15} />
+                                <span>Settings</span>
+                            </button>
+                        </div>
+                    </>
+                )}
+            </div>
 
             {/* ── Messages Stream ── */}
             <div className="ai-messages-scroll" ref={scrollRef}>
@@ -403,11 +728,13 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                                     gap: "0.5rem",
                                 }}
                             >
-                                <span>Add your {selectedModel.provider === "gemini" ? "Gemini" : "OpenRouter"} key to start.</span>
+                                <span>
+                                    Add your {selectedModel.provider === "gemini" ? "Gemini" : "OpenRouter"} key to start.
+                                </span>
                                 <button
                                     className="btn btn-outline"
                                     style={{ padding: "0.25rem 0.55rem", fontSize: "0.72rem" }}
-                                    onClick={() => setShowSettings(true)}
+                                    onClick={() => setDrawerView("settings")}
                                 >
                                     Set Key
                                 </button>
@@ -505,7 +832,6 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                             </div>
                         ))}
 
-                        {/* Live running indicator & real-time tool steps */}
                         {isRunning && (
                             <div className="ai-msg-row assistant">
                                 <div className="ai-assistant-block">
@@ -576,7 +902,7 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                         <div className="ai-model-list">
                             {geminiModels.length > 0 && (
                                 <>
-                                    <div className="ai-model-group-label">Google Gemini</div>
+                                    <div className="ai-model-group-label">GOOGLE GEMINI</div>
                                     {geminiModels.map((m) => (
                                         <button
                                             key={m.id}
@@ -589,7 +915,10 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                                                 <Sparkles size={14} style={{ color: "#6366f1", flexShrink: 0 }} />
                                                 <span>{m.name}</span>
                                             </span>
-                                            {m.id === selectedModel.id && <Check size={14} />}
+                                            <span className="ai-model-option-right">
+                                                {m.id === selectedModel.id && <Check size={14} />}
+                                                <Info size={13} style={{ color: "var(--fg-muted)" }} />
+                                            </span>
                                         </button>
                                     ))}
                                 </>
@@ -597,7 +926,7 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
 
                             {openrouterModels.length > 0 && (
                                 <>
-                                    <div className="ai-model-group-label">OpenRouter</div>
+                                    <div className="ai-model-group-label">OPENROUTER (FREE)</div>
                                     {openrouterModels.map((m) => (
                                         <button
                                             key={m.id}
@@ -607,10 +936,13 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                                             onMouseLeave={() => setHoveredModel(null)}
                                         >
                                             <span className="ai-model-option-left">
-                                                <Shield size={14} style={{ color: "#0ea5e9", flexShrink: 0 }} />
+                                                <Cpu size={14} style={{ color: "#0f172a", flexShrink: 0 }} />
                                                 <span>{m.name}</span>
                                             </span>
-                                            {m.id === selectedModel.id && <Check size={14} />}
+                                            <span className="ai-model-option-right">
+                                                {m.id === selectedModel.id && <Check size={14} />}
+                                                <Info size={13} style={{ color: "var(--fg-muted)" }} />
+                                            </span>
                                         </button>
                                     ))}
                                 </>
@@ -651,7 +983,11 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                             onClick={() => setShowModelPicker((p) => !p)}
                             title="Switch AI model"
                         >
-                            <Sparkles size={13} style={{ color: "#6366f1", flexShrink: 0 }} />
+                            {selectedModel.provider === "gemini" ? (
+                                <Sparkles size={13} style={{ color: "#6366f1", flexShrink: 0 }} />
+                            ) : (
+                                <Cpu size={13} style={{ color: "#0f172a", flexShrink: 0 }} />
+                            )}
                             <span className="ai-model-trigger-name">{selectedModel.name}</span>
                             <ChevronDown size={13} style={{ color: "var(--fg-muted)", flexShrink: 0 }} />
                         </button>
@@ -663,7 +999,11 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                             disabled={isRunning || !input.trim()}
                             title="Send message"
                         >
-                            {isRunning ? <Loader2 size={15} className="ai-action-icon running" style={{ color: "#fff" }} /> : <ArrowUp size={15} />}
+                            {isRunning ? (
+                                <Loader2 size={15} className="ai-action-icon running" style={{ color: "#fff" }} />
+                            ) : (
+                                <ArrowUp size={15} />
+                            )}
                         </button>
                     </div>
                 </div>

@@ -322,7 +322,7 @@ export const SettingsView = () => {
                                     type="password" 
                                     value={geminiKey} 
                                     onChange={e => setGeminiKey(e.target.value)}
-                                    placeholder="AIzaSy..." 
+                                    placeholder="AQ... or AIzaSy..." 
                                     className="input-field"
                                     style={{
                                         width: "100%",

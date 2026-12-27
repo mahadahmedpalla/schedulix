@@ -1,4 +1,3 @@
-import { GoogleGenerativeAI, SchemaType, type FunctionDeclaration } from "@google/generative-ai";
 import {
     getToolsForRole,
     type AgentRuntimeContext,
@@ -12,73 +11,72 @@ export interface AgentModelOption {
     id: string;
     name: string;
     provider: ModelProvider;
+    group: "GOOGLE GEMINI" | "OPENROUTER (FREE)";
     tagline: string;
 }
 
 export const AGENT_MODELS: AgentModelOption[] = [
-    // Google Gemini
+    // GOOGLE GEMINI
     {
-        id: "gemini-2.5-flash",
-        name: "Gemini 2.5 Flash",
+        id: "gemini-3.8-flash",
+        name: "Gemini 3.8 Flash",
         provider: "gemini",
-        tagline: "Fast, smart reasoning with reliable native tool calling.",
+        group: "GOOGLE GEMINI",
+        tagline: "Latest Flash model with fast reasoning and reliable tool calling.",
     },
     {
-        id: "gemini-2.5-pro",
-        name: "Gemini 2.5 Pro",
+        id: "gemini-3.7-flash",
+        name: "Gemini 3.7 Flash",
         provider: "gemini",
-        tagline: "Deepest reasoning for complex multi-step scheduling & planning.",
+        group: "GOOGLE GEMINI",
+        tagline: "High-speed multimodal reasoning for complex multi-step tasks.",
     },
     {
-        id: "gemini-2.5-flash-lite",
-        name: "Gemini 2.5 Flash Lite",
+        id: "gemini-3.6-flash",
+        name: "Gemini 3.6 Flash",
         provider: "gemini",
-        tagline: "Ultra-fast, lightweight model for quick lookups & simple tasks.",
-    },
-    {
-        id: "gemini-2.0-flash",
-        name: "Gemini 2.0 Flash",
-        provider: "gemini",
-        tagline: "Balanced everyday speed and tool execution.",
+        group: "GOOGLE GEMINI",
+        tagline: "Balanced speed and accuracy for daily scheduling workflows.",
     },
     {
         id: "gemini-3.5-flash",
         name: "Gemini 3.5 Flash",
         provider: "gemini",
-        tagline: "Next-gen Flash model (requires API access).",
-    },
-    // OpenRouter
-    {
-        id: "openai/gpt-4.1-mini",
-        name: "GPT-4.1 Mini",
-        provider: "openrouter",
-        tagline: "Crisp instruction following & fast tool calls via OpenRouter.",
+        group: "GOOGLE GEMINI",
+        tagline: "Dependable all-round Flash model with strong function calling.",
     },
     {
-        id: "openai/gpt-4o-mini",
-        name: "GPT-4o Mini",
-        provider: "openrouter",
-        tagline: "Cost-effective, dependable multi-turn assistant.",
+        id: "gemini-3.5-flash-lite",
+        name: "Gemini 3.5 Flash Lite",
+        provider: "gemini",
+        group: "GOOGLE GEMINI",
+        tagline: "Lightweight and fast, ideal for quick calendar queries.",
     },
     {
-        id: "anthropic/claude-3.5-sonnet",
-        name: "Claude 3.5 Sonnet",
+        id: "gemini-3.1-flash-lite",
+        name: "Gemini 3.1 Flash Lite",
+        provider: "gemini",
+        group: "GOOGLE GEMINI",
+        tagline: "Very fast, lightweight, best for quick, simple tasks.",
+    },
+    // OPENROUTER (FREE)
+    {
+        id: "nvidia/nemotron-3-ultra-550b-a55b:free",
+        name: "Nemotron 3 Ultra 550B",
         provider: "openrouter",
-        tagline: "High-precision agentic planning & clear explanations.",
+        group: "OPENROUTER (FREE)",
+        tagline: "Free flagship 550B reasoning model on OpenRouter.",
     },
     {
-        id: "google/gemini-2.5-flash",
-        name: "Gemini 2.5 Flash (OR)",
+        id: "nvidia/nemotron-3.5-super-vl:free",
+        name: "Nemotron 3.5 Super VL",
         provider: "openrouter",
-        tagline: "Gemini 2.5 Flash routed through your OpenRouter key.",
-    },
-    {
-        id: "deepseek/deepseek-chat-v3-0324",
-        name: "DeepSeek V3",
-        provider: "openrouter",
-        tagline: "Strong analytical reasoning at very low cost.",
+        group: "OPENROUTER (FREE)",
+        tagline: "Free NVIDIA Nemotron 3.5 Super model on OpenRouter.",
     },
 ];
+
+export const DEFAULT_MODEL_ID = "gemini-3.1-flash-lite";
 
 export interface AgentActionStep {
     id: string;
@@ -98,6 +96,14 @@ export interface ChatMessage {
     timestamp: number;
     actions?: AgentActionStep[];
     error?: boolean;
+}
+
+export interface ConversationThread {
+    id: string;
+    title: string;
+    createdAt: number;
+    updatedAt: number;
+    messages: ChatMessage[];
 }
 
 export interface AgentRunResult {
@@ -138,69 +144,77 @@ CURRENT SESSION CONTEXT:
 
 CORE AGENTIC PRINCIPLES:
 1. **Never guess or hallucinate calendar data.** Always use your live tools (\`query_calendar_events\`, \`analyze_schedule\`, \`get_user_context\`, \`list_cr_requests\`, etc.) to inspect real database state before answering questions about events, deadlines, subjects, free days, or requests.
-2. **Reason and chain tools autonomously.** If a user asks something multi-step (e.g., "Find my free days next week and schedule 2 DBMS revision sessions" or "Shift all OS quizzes next week by 2 days"), call read/analysis tools first, verify exact dates/IDs, and then execute the write tools.
-3. **Respect role boundaries strictly.**
+2. **Use full conversation context for follow-ups.** Pay close attention to earlier user messages, your prior replies, and prior actions in this conversation so follow-up references like "move that one", "do the same for OS", or "what about next week?" work naturally.
+3. **Reason and chain tools autonomously.** If a user asks something multi-step (e.g., "Find my free days next week and schedule 2 DBMS revision sessions" or "Shift all OS quizzes next week by 2 days"), call read/analysis tools first, verify exact dates/IDs, and then execute the write tools.
+4. **Respect role boundaries strictly.**
    - Students can ONLY modify personal events (\`create_personal_event\`, \`update_personal_event\`, \`delete_personal_event\`) and completion status (\`toggle_event_completion\`).
    - ${isPrivileged ? "This user IS a CR/Admin: when they ask to schedule a class quiz/exam/assignment/announcement for the batch, use global event tools (`create_global_event`, `bulk_create_global_events`, `update_global_event`, `delete_global_event`, `reschedule_events_by_offset`). Only use personal event tools if they explicitly say 'personal' or 'for myself'." : "If a student asks to create/edit/delete a global class event or approve CR requests, politely explain that only a CR/Admin can do that, and offer to add it as a personal reminder instead."}
-4. **Resolve relative dates accurately.** Today is ${today} (${weekday}). Convert phrases like "tomorrow", "next Friday", "this week", "end of the month" into exact \`YYYY-MM-DD\` dates before calling tools.
-5. **Be concise, structured, and helpful.** Use clean markdown (bullet points, bold dates/titles) when summarizing schedules or confirming completed actions. Never dump raw JSON or internal UUIDs unless asked.`;
+5. **Resolve relative dates accurately.** Today is ${today} (${weekday}). Convert phrases like "tomorrow", "next Friday", "this week", "end of the month" into exact \`YYYY-MM-DD\` dates before calling tools.
+6. **Be concise, structured, and helpful.** Use clean markdown (bullet points, bold dates/titles) when summarizing schedules or confirming completed actions. Never dump raw JSON or internal UUIDs unless asked.`;
 }
 
-function mapParamTypeToGemini(type: string): SchemaType {
-    switch (type) {
-        case "number":
-            return SchemaType.NUMBER;
-        case "boolean":
-            return SchemaType.BOOLEAN;
-        case "array":
-            return SchemaType.ARRAY;
-        case "object":
-            return SchemaType.OBJECT;
-        default:
-            return SchemaType.STRING;
+function formatMessageForMemory(msg: ChatMessage): string {
+    if (msg.role === "assistant" && msg.actions && msg.actions.length > 0) {
+        const actionSummary = msg.actions
+            .map((a) => `- ${a.toolName}(${JSON.stringify(a.args)}) => ${a.summary || a.status}`)
+            .join("\n");
+        return `[Previous tool actions executed:\n${actionSummary}]\n\n${msg.content}`;
     }
+    return msg.content;
 }
 
-function convertPropToGeminiSchema(prop: AgentToolParameterProperty): any {
+function convertPropToGeminiRestSchema(prop: AgentToolParameterProperty): any {
+    const typeMap: Record<string, string> = {
+        string: "STRING",
+        number: "NUMBER",
+        boolean: "BOOLEAN",
+        array: "ARRAY",
+        object: "OBJECT",
+    };
+
     const schema: any = {
-        type: mapParamTypeToGemini(prop.type),
+        type: typeMap[prop.type] || "STRING",
         description: prop.description,
     };
+
     if (prop.enum) {
         schema.enum = prop.enum;
-        schema.format = "enum";
     }
+
     if (prop.type === "array" && prop.items) {
         if (prop.items.type === "object" && prop.items.properties) {
             const itemProps: Record<string, any> = {};
             for (const [k, v] of Object.entries(prop.items.properties)) {
-                itemProps[k] = convertPropToGeminiSchema(v);
+                itemProps[k] = convertPropToGeminiRestSchema(v);
             }
             schema.items = {
-                type: SchemaType.OBJECT,
+                type: "OBJECT",
                 properties: itemProps,
-                required: prop.items.required,
+                ...(prop.items.required ? { required: prop.items.required } : {}),
             };
         } else {
-            schema.items = { type: mapParamTypeToGemini(prop.items.type) };
+            schema.items = { type: typeMap[prop.items.type] || "STRING" };
         }
     }
+
     return schema;
 }
 
-function toGeminiFunctionDeclarations(tools: AgentToolDefinition[]): FunctionDeclaration[] {
+function toGeminiRestFunctionDeclarations(tools: AgentToolDefinition[]) {
     return tools.map((t) => {
         const props: Record<string, any> = {};
         for (const [key, val] of Object.entries(t.parameters.properties)) {
-            props[key] = convertPropToGeminiSchema(val);
+            props[key] = convertPropToGeminiRestSchema(val);
         }
         return {
             name: t.name,
             description: t.description,
             parameters: {
-                type: SchemaType.OBJECT,
+                type: "OBJECT",
                 properties: props,
-                required: t.parameters.required,
+                ...(t.parameters.required && t.parameters.required.length > 0
+                    ? { required: t.parameters.required }
+                    : {}),
             },
         };
     });
@@ -277,6 +291,55 @@ async function executeToolCall(
     }
 }
 
+/**
+ * Supports BOTH:
+ * - Vertex AI Express Mode API keys (starting with `AQ.`) -> aiplatform.googleapis.com
+ * - Google AI Studio API keys (starting with `AIza`) -> generativelanguage.googleapis.com
+ */
+async function callGeminiGenerateContent(
+    apiKey: string,
+    modelId: string,
+    payload: Record<string, any>
+): Promise<any> {
+    const isVertexExpress = apiKey.startsWith("AQ.");
+
+    const candidateUrls = isVertexExpress
+        ? [
+              `https://aiplatform.googleapis.com/v1/publishers/google/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              `https://aiplatform.googleapis.com/v1beta1/publishers/google/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          ]
+        : [
+              `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          ];
+
+    let lastError = "";
+
+    for (let i = 0; i < candidateUrls.length; i++) {
+        const url = candidateUrls[i];
+        const res = await fetch(url, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+            },
+            body: JSON.stringify(payload),
+        });
+
+        if (res.ok) {
+            return await res.json();
+        }
+
+        const errText = await res.text();
+        lastError = `Gemini API Error (${res.status}): ${errText.slice(0, 300)}`;
+
+        // Only retry alternate API version if 404 (model not found on v1, try v1beta1)
+        if (res.status !== 404) {
+            break;
+        }
+    }
+
+    throw new Error(lastError || "Gemini API request failed.");
+}
+
 async function runGeminiAgentLoop(
     modelId: string,
     userMessage: string,
@@ -287,40 +350,71 @@ async function runGeminiAgentLoop(
 ): Promise<AgentRunResult> {
     const apiKey = localStorage.getItem("gemini_api_key")?.trim();
     if (!apiKey) {
-        throw new Error("No Gemini API key found. Click the settings gear icon in the AI sidebar to add your key.");
+        throw new Error("No Gemini API key found. Open Settings in the AI sidebar to add your key (AQ... or AIza...).");
     }
 
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({
-        model: modelId,
-        systemInstruction: buildSystemInstruction(ctx, tools),
-        tools: [{ functionDeclarations: toGeminiFunctionDeclarations(tools) }],
-    });
+    const systemInstruction = {
+        parts: [{ text: buildSystemInstruction(ctx, tools) }],
+    };
 
-    // Convert prior clean turns into Gemini history
-    const geminiHistory = history
-        .filter((m) => !m.error && m.content.trim().length > 0)
-        .slice(-12)
-        .map((m) => ({
-            role: m.role === "user" ? "user" : "model",
-            parts: [{ text: m.content }],
-        }));
-
-    const chat = model.startChat({ history: geminiHistory });
+    const functionDeclarations = toGeminiRestFunctionDeclarations(tools);
     const toolMap = new Map(tools.map((t) => [t.name, t]));
     const actions: AgentActionStep[] = [];
     let mutated = false;
 
-    let response = (await chat.sendMessage(userMessage)).response;
+    // Build full multi-turn contents including prior conversation memory
+    const contents: any[] = history
+        .filter((m) => !m.error && m.content.trim().length > 0)
+        .slice(-24)
+        .map((m) => ({
+            role: m.role === "user" ? "user" : "model",
+            parts: [{ text: formatMessageForMemory(m) }],
+        }));
+
+    contents.push({
+        role: "user",
+        parts: [{ text: userMessage }],
+    });
+
+    let finalReply = "";
 
     for (let iter = 0; iter < MAX_AGENT_ITERATIONS; iter++) {
-        const functionCalls = response.functionCalls?.();
-        if (!functionCalls || functionCalls.length === 0) {
+        const data = await callGeminiGenerateContent(apiKey, modelId, {
+            systemInstruction,
+            contents,
+            tools: [{ functionDeclarations }],
+            generationConfig: {
+                temperature: 0.2,
+            },
+        });
+
+        const candidate = data.candidates?.[0];
+        const modelContent = candidate?.content;
+        const parts: any[] = modelContent?.parts || [];
+
+        if (parts.length === 0) {
+            throw new Error("Empty response from Gemini model.");
+        }
+
+        // Preserve exact model parts (including thought signatures if present)
+        contents.push({
+            role: "model",
+            parts,
+        });
+
+        const functionCallParts = parts.filter((p) => p.functionCall);
+        if (functionCallParts.length === 0) {
+            finalReply = parts
+                .filter((p) => typeof p.text === "string")
+                .map((p) => p.text)
+                .join("\n")
+                .trim();
             break;
         }
 
         const responseParts: any[] = [];
-        for (const call of functionCalls) {
+        for (const p of functionCallParts) {
+            const call = p.functionCall;
             const { result, mutated: didMutate } = await executeToolCall(
                 toolMap,
                 call.name,
@@ -330,6 +424,7 @@ async function runGeminiAgentLoop(
                 onStepUpdate
             );
             if (didMutate) mutated = true;
+
             responseParts.push({
                 functionResponse: {
                     name: call.name,
@@ -338,11 +433,17 @@ async function runGeminiAgentLoop(
             });
         }
 
-        response = (await chat.sendMessage(responseParts)).response;
+        contents.push({
+            role: "user",
+            parts: responseParts,
+        });
     }
 
-    const reply = response.text?.() || "Done! Let me know if you need anything else.";
-    return { reply, actions, mutated };
+    if (!finalReply) {
+        finalReply = "Done! Let me know if you need anything else.";
+    }
+
+    return { reply: finalReply, actions, mutated };
 }
 
 async function runOpenRouterAgentLoop(
@@ -355,7 +456,7 @@ async function runOpenRouterAgentLoop(
 ): Promise<AgentRunResult> {
     const apiKey = localStorage.getItem("openrouter_api_key")?.trim();
     if (!apiKey) {
-        throw new Error("No OpenRouter API key found. Click the settings gear icon in the AI sidebar to add your key.");
+        throw new Error("No OpenRouter API key found. Open Settings in the AI sidebar to add your key.");
     }
 
     const toolMap = new Map(tools.map((t) => [t.name, t]));
@@ -367,10 +468,10 @@ async function runOpenRouterAgentLoop(
         { role: "system", content: buildSystemInstruction(ctx, tools) },
         ...history
             .filter((m) => !m.error && m.content.trim().length > 0)
-            .slice(-12)
+            .slice(-24)
             .map((m) => ({
                 role: m.role,
-                content: m.content,
+                content: formatMessageForMemory(m),
             })),
         { role: "user", content: userMessage },
     ];
@@ -398,7 +499,7 @@ async function runOpenRouterAgentLoop(
 
         if (!res.ok) {
             const errText = await res.text();
-            throw new Error(`OpenRouter API Error (${res.status}): ${errText.slice(0, 240)}`);
+            throw new Error(`OpenRouter API Error (${res.status}): ${errText.slice(0, 260)}`);
         }
 
         const data = await res.json();
