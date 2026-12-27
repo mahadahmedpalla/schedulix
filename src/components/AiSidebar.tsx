@@ -21,6 +21,8 @@ import {
     Trash2,
     Info,
     Cpu,
+    ShieldAlert,
+    Layers,
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext.tsx";
 import {
@@ -31,6 +33,7 @@ import {
     type AgentModelOption,
     type ChatMessage,
     type ConversationThread,
+    type PendingConfirmation,
 } from "../services/agentEngine.ts";
 import { getToolsForRole } from "../services/agentTools.ts";
 import "./AiSidebar.css";
@@ -187,6 +190,8 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
     const [input, setInput] = useState("");
     const [isRunning, setIsRunning] = useState(false);
     const [liveSteps, setLiveSteps] = useState<AgentActionStep[]>([]);
+    const [pendingConfirm, setPendingConfirm] = useState<PendingConfirmation | null>(null);
+    const confirmResolverRef = useRef<((approved: boolean) => void) | null>(null);
     const [openActionMsgIds, setOpenActionMsgIds] = useState<Record<string, boolean>>({});
     const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -243,7 +248,7 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
         if (scrollRef.current) {
             scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
         }
-    }, [messages.length, liveSteps, isRunning, activeThreadId]);
+    }, [messages.length, liveSteps, isRunning, activeThreadId, pendingConfirm]);
 
     useEffect(() => {
         const handleClickOutside = (e: MouseEvent) => {
@@ -400,6 +405,12 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                 onStepUpdate: (steps) => {
                     setLiveSteps(steps);
                 },
+                requestConfirmation: (pending) => {
+                    return new Promise<boolean>((resolve) => {
+                        confirmResolverRef.current = resolve;
+                        setPendingConfirm(pending);
+                    });
+                },
             });
 
             const assistantMsg: ChatMessage = {
@@ -436,7 +447,16 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
         } finally {
             setIsRunning(false);
             setLiveSteps([]);
+            setPendingConfirm(null);
+            confirmResolverRef.current = null;
         }
+    };
+
+    const handleConfirmDecision = (approved: boolean) => {
+        const resolver = confirmResolverRef.current;
+        confirmResolverRef.current = null;
+        setPendingConfirm(null);
+        resolver?.(approved);
     };
 
     const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -859,14 +879,58 @@ export const AiSidebar: FC<AiSidebarProps> = ({ isOpen, onClose }) => {
                                             ))}
                                         </div>
                                     )}
-                                    <div className="ai-thinking-row">
-                                        <Loader2 size={14} className="ai-action-icon running" />
-                                        <span>
-                                            {liveSteps.some((s) => s.status === "running")
-                                                ? "Executing tool..."
-                                                : "Reasoning..."}
-                                        </span>
-                                    </div>
+                                    {pendingConfirm ? (
+                                        <div className={`ai-confirm-card ${pendingConfirm.riskLevel}`}>
+                                            <div className="ai-confirm-header">
+                                                <div className="ai-confirm-title-row">
+                                                    {pendingConfirm.riskLevel === "destructive" ? (
+                                                        <ShieldAlert size={15} />
+                                                    ) : (
+                                                        <Layers size={15} />
+                                                    )}
+                                                    <span>{pendingConfirm.label}</span>
+                                                </div>
+                                                <span className={`ai-confirm-badge ${pendingConfirm.riskLevel}`}>
+                                                    {pendingConfirm.riskLevel === "destructive" ? "Destructive" : "Bulk CR"}
+                                                </span>
+                                            </div>
+                                            <div className="ai-confirm-body">
+                                                <p className="ai-confirm-headline">{pendingConfirm.headline}</p>
+                                                <ul className="ai-confirm-details">
+                                                    {pendingConfirm.details.map((line, i) => (
+                                                        <li key={i}>{line}</li>
+                                                    ))}
+                                                </ul>
+                                            </div>
+                                            <div className="ai-confirm-actions">
+                                                <button
+                                                    type="button"
+                                                    className="ai-confirm-btn-cancel"
+                                                    onClick={() => handleConfirmDecision(false)}
+                                                >
+                                                    Cancel
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className={`ai-confirm-btn-approve ${pendingConfirm.riskLevel}`}
+                                                    onClick={() => handleConfirmDecision(true)}
+                                                >
+                                                    {pendingConfirm.riskLevel === "destructive"
+                                                        ? "Confirm Delete"
+                                                        : "Confirm & Apply"}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ) : (
+                                        <div className="ai-thinking-row">
+                                            <Loader2 size={14} className="ai-action-icon running" />
+                                            <span>
+                                                {liveSteps.some((s) => s.status === "running")
+                                                    ? "Executing tool..."
+                                                    : "Reasoning..."}
+                                            </span>
+                                        </div>
+                                    )}
                                 </div>
                             </div>
                         )}

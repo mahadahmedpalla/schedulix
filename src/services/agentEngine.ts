@@ -89,6 +89,16 @@ export interface AgentActionStep {
     durationMs?: number;
 }
 
+export interface PendingConfirmation {
+    id: string;
+    toolName: string;
+    label: string;
+    riskLevel: "destructive" | "bulk";
+    headline: string;
+    details: string[];
+    args: Record<string, any>;
+}
+
 export interface ChatMessage {
     id: string;
     role: "user" | "assistant";
@@ -231,13 +241,81 @@ function toOpenRouterTools(tools: AgentToolDefinition[]) {
     }));
 }
 
+function buildConfirmationPreview(
+    tool: AgentToolDefinition,
+    args: Record<string, any>
+): Omit<PendingConfirmation, "id"> {
+    const riskLevel = tool.riskLevel || "bulk";
+
+    if (tool.name === "delete_global_event") {
+        return {
+            toolName: tool.name,
+            label: tool.label,
+            riskLevel: "destructive",
+            headline: "Permanently delete a class-wide event?",
+            details: [
+                `Event ID: ${args.event_id || "unknown"}`,
+                "This removes the event for every student in the cohort.",
+            ],
+            args,
+        };
+    }
+
+    if (tool.name === "reschedule_events_by_offset") {
+        const offset = Number(args.days_offset || 0);
+        const dir = offset > 0 ? `+${offset} day(s) later` : `${offset} day(s) earlier`;
+        const details = [
+            `Date window: ${args.start_date} → ${args.end_date}`,
+            `Shift amount: ${dir}`,
+        ];
+        if (args.subject) details.push(`Subject filter: ${args.subject}`);
+        if (args.event_type) details.push(`Event type filter: ${args.event_type}`);
+        return {
+            toolName: tool.name,
+            label: tool.label,
+            riskLevel: "bulk",
+            headline: "Bulk-reschedule global cohort events?",
+            details,
+            args,
+        };
+    }
+
+    if (tool.name === "bulk_create_global_events") {
+        const list = Array.isArray(args.events) ? args.events : [];
+        const previewItems = list
+            .slice(0, 5)
+            .map((e: any) => `${e.date} · ${e.subject}: ${e.title}`);
+        if (list.length > 5) {
+            previewItems.push(`...and ${list.length - 5} more event(s)`);
+        }
+        return {
+            toolName: tool.name,
+            label: tool.label,
+            riskLevel: "bulk",
+            headline: `Publish ${list.length} global event${list.length === 1 ? "" : "s"} to the cohort?`,
+            details: previewItems.length > 0 ? previewItems : ["Multiple global events"],
+            args,
+        };
+    }
+
+    return {
+        toolName: tool.name,
+        label: tool.label,
+        riskLevel,
+        headline: `Confirm "${tool.label}"?`,
+        details: [JSON.stringify(args)],
+        args,
+    };
+}
+
 async function executeToolCall(
     toolMap: Map<string, AgentToolDefinition>,
     name: string,
     args: Record<string, any>,
     ctx: AgentRuntimeContext,
     actions: AgentActionStep[],
-    onStepUpdate?: (steps: AgentActionStep[]) => void
+    onStepUpdate?: (steps: AgentActionStep[]) => void,
+    requestConfirmation?: (pending: PendingConfirmation) => Promise<boolean>
 ): Promise<{ result: any; mutated: boolean }> {
     const tool = toolMap.get(name);
     const stepId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -267,9 +345,35 @@ async function executeToolCall(
         category: tool.category,
         args,
         status: "running",
+        summary: tool.requiresConfirmation ? "Waiting for your confirmation..." : undefined,
     };
     actions.push(step);
     onStepUpdate?.([...actions]);
+
+    // Human-in-the-loop gate ONLY for risky / destructive / bulk CR tools
+    if (tool.requiresConfirmation && requestConfirmation) {
+        const preview = buildConfirmationPreview(tool, args || {});
+        const approved = await requestConfirmation({
+            id: stepId,
+            ...preview,
+        });
+
+        if (!approved) {
+            step.status = "error";
+            step.summary = "Cancelled by user";
+            onStepUpdate?.([...actions]);
+            return {
+                result: {
+                    ok: false,
+                    cancelled_by_user: true,
+                    summary: "User cancelled this action. Do not retry unless asked.",
+                },
+                mutated: false,
+            };
+        }
+        step.summary = "Confirmed — executing...";
+        onStepUpdate?.([...actions]);
+    }
 
     const startedAt = performance.now();
     try {
@@ -348,7 +452,8 @@ async function runGeminiAgentLoop(
     history: ChatMessage[],
     ctx: AgentRuntimeContext,
     tools: AgentToolDefinition[],
-    onStepUpdate?: (steps: AgentActionStep[]) => void
+    onStepUpdate?: (steps: AgentActionStep[]) => void,
+    requestConfirmation?: (pending: PendingConfirmation) => Promise<boolean>
 ): Promise<AgentRunResult> {
     const apiKey = localStorage.getItem("gemini_api_key")?.trim();
     if (!apiKey) {
@@ -423,7 +528,8 @@ async function runGeminiAgentLoop(
                 (call.args || {}) as Record<string, any>,
                 ctx,
                 actions,
-                onStepUpdate
+                onStepUpdate,
+                requestConfirmation
             );
             if (didMutate) mutated = true;
 
@@ -454,7 +560,8 @@ async function runOpenRouterAgentLoop(
     history: ChatMessage[],
     ctx: AgentRuntimeContext,
     tools: AgentToolDefinition[],
-    onStepUpdate?: (steps: AgentActionStep[]) => void
+    onStepUpdate?: (steps: AgentActionStep[]) => void,
+    requestConfirmation?: (pending: PendingConfirmation) => Promise<boolean>
 ): Promise<AgentRunResult> {
     const apiKey = localStorage.getItem("openrouter_api_key")?.trim();
     if (!apiKey) {
@@ -534,7 +641,8 @@ async function runOpenRouterAgentLoop(
                 parsedArgs,
                 ctx,
                 actions,
-                onStepUpdate
+                onStepUpdate,
+                requestConfirmation
             );
             if (didMutate) mutated = true;
 
@@ -560,6 +668,7 @@ export async function runSchedulixAgent(params: {
     history: ChatMessage[];
     ctx: AgentRuntimeContext;
     onStepUpdate?: (steps: AgentActionStep[]) => void;
+    requestConfirmation?: (pending: PendingConfirmation) => Promise<boolean>;
 }): Promise<AgentRunResult> {
     const tools = getToolsForRole(params.ctx.role);
     const result =
@@ -570,7 +679,8 @@ export async function runSchedulixAgent(params: {
                   params.history,
                   params.ctx,
                   tools,
-                  params.onStepUpdate
+                  params.onStepUpdate,
+                  params.requestConfirmation
               )
             : await runOpenRouterAgentLoop(
                   params.model.id,
@@ -578,7 +688,8 @@ export async function runSchedulixAgent(params: {
                   params.history,
                   params.ctx,
                   tools,
-                  params.onStepUpdate
+                  params.onStepUpdate,
+                  params.requestConfirmation
               );
 
     if (result.mutated) {

@@ -12,6 +12,18 @@
     transition: background 0.3s;
 }
 
+.header-left-group {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex: 1;
+    min-width: 0;
+}
+
+.mobile-menu-btn {
+    display: none;
+}
+
 .header-search-container {
     flex: 1;
     max-width: 480px;
@@ -158,6 +170,12 @@
 }
 
 /* Mobile Adjustments */
+@media (max-width: 1024px) {
+    .mobile-menu-btn {
+        display: inline-flex;
+    }
+}
+
 @media (max-width: 768px) {
     .dashboard-header {
         padding: 0 1rem;

@@ -25,6 +25,8 @@ export interface AgentToolDefinition {
     name: string;
     label: string;
     category: "read" | "personal_write" | "admin_write";
+    requiresConfirmation?: boolean;
+    riskLevel?: "destructive" | "bulk";
     description: string;
     parameters: {
         type: "object";
@@ -739,6 +741,8 @@ const bulkCreateGlobalEventsTool: AgentToolDefinition = {
     name: "bulk_create_global_events",
     label: "Bulk-create global events",
     category: "admin_write",
+    requiresConfirmation: true,
+    riskLevel: "bulk",
     description:
         "[CR / Admin only] Creates multiple global academic events in one batch (great for importing an exam schedule, weekly quizzes, or syllabus milestones).",
     parameters: {
@@ -868,6 +872,8 @@ const deleteGlobalEventTool: AgentToolDefinition = {
     name: "delete_global_event",
     label: "Delete global batch event",
     category: "admin_write",
+    requiresConfirmation: true,
+    riskLevel: "destructive",
     description:
         "[CR / Admin only] Permanently deletes a global academic event. Always query_calendar_events first to verify the exact event_id.",
     parameters: {
@@ -895,6 +901,8 @@ const rescheduleEventsByOffsetTool: AgentToolDefinition = {
     name: "reschedule_events_by_offset",
     label: "Bulk-shift global events",
     category: "admin_write",
+    requiresConfirmation: true,
+    riskLevel: "bulk",
     description:
         "[CR / Admin only] Shifts all matching global academic events in a date range forward or backward by a number of days (e.g. university holiday postponement).",
     parameters: {

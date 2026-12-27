@@ -247,7 +247,20 @@
 }
 
 /* ── Mobile ────────────────────────────────────────────────────────── */
+.mobile-sidebar-backdrop {
+    display: none;
+}
+
 @media (max-width: 1024px) {
+    .mobile-sidebar-backdrop {
+        display: block;
+        position: fixed;
+        inset: 0;
+        background: rgba(15, 23, 42, 0.35);
+        backdrop-filter: blur(2px);
+        z-index: 98;
+    }
+
     .sidebar {
         position: fixed;
         left: 0;

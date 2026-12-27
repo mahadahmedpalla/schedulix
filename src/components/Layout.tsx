@@ -15,6 +15,7 @@ export const Layout: FC<LayoutProps> = ({ children }) => {
     const navigate = useNavigate();
     const { user, role, batch_id, batch_code, loading } = useAuth();
     const [pendingCount, setPendingCount] = useState(0);
+    const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
     const [aiOpen, setAiOpen] = useState<boolean>(() => {
         const saved = localStorage.getItem("schedulix_ai_sidebar_open");
         if (saved !== null) return saved === "true";
@@ -58,6 +59,10 @@ export const Layout: FC<LayoutProps> = ({ children }) => {
         return () => clearInterval(interval);
     }, [user, role, batch_id, loading]);
 
+    useEffect(() => {
+        setMobileSidebarOpen(false);
+    }, [location.pathname]);
+
     const handleLogout = async () => {
         await supabase.auth.signOut();
         navigate("/");
@@ -72,7 +77,13 @@ export const Layout: FC<LayoutProps> = ({ children }) => {
     ];
 
     return (
-        <div className="app-container">
+        <div className={`app-container ${mobileSidebarOpen ? "sidebar-open" : ""}`}>
+            {mobileSidebarOpen && (
+                <div
+                    className="mobile-sidebar-backdrop"
+                    onClick={() => setMobileSidebarOpen(false)}
+                />
+            )}
             {/* ── Side Navigation ── */}
             <aside className="sidebar">
                 <div className="sidebar-logo">
@@ -187,7 +198,11 @@ export const Layout: FC<LayoutProps> = ({ children }) => {
 
             {/* ── Main Content ── */}
             <main className="main-content">
-                <Header aiOpen={aiOpen} onToggleAi={toggleAiSidebar} />
+                <Header
+                    aiOpen={aiOpen}
+                    onToggleAi={toggleAiSidebar}
+                    onToggleMobileSidebar={() => setMobileSidebarOpen((v) => !v)}
+                />
                 <div className="content-scroll-area">
                     <div className="content-container">
                         {children}
