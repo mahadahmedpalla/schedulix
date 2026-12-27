@@ -133,5 +133,13 @@ export const useEvents = (startDate: string, endDate: string, batchId?: string |
         fetchEvents();
     }, [startDate, endDate, batchId]);
 
+    useEffect(() => {
+        const handleDataChanged = () => {
+            fetchEvents();
+        };
+        window.addEventListener('schedulix:data-changed', handleDataChanged);
+        return () => window.removeEventListener('schedulix:data-changed', handleDataChanged);
+    }, [startDate, endDate, batchId]);
+
     return { events, subjects, loading, refetchEvents: fetchEvents };
 };

@@ -3,6 +3,7 @@ import { useLocation, Link, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext.tsx";
 import { supabase } from "../services/supabase.ts";
 import { Header } from "./Header.tsx";
+import { AiSidebar } from "./AiSidebar.tsx";
 import "./Layout.css";
 
 interface LayoutProps {
@@ -14,6 +15,19 @@ export const Layout: FC<LayoutProps> = ({ children }) => {
     const navigate = useNavigate();
     const { user, role, batch_id, batch_code, loading } = useAuth();
     const [pendingCount, setPendingCount] = useState(0);
+    const [aiOpen, setAiOpen] = useState<boolean>(() => {
+        const saved = localStorage.getItem("schedulix_ai_sidebar_open");
+        if (saved !== null) return saved === "true";
+        return typeof window !== "undefined" ? window.innerWidth >= 1100 : false;
+    });
+
+    const toggleAiSidebar = () => {
+        setAiOpen((prev) => {
+            const next = !prev;
+            localStorage.setItem("schedulix_ai_sidebar_open", String(next));
+            return next;
+        });
+    };
 
     useEffect(() => {
         if (loading || !user || (role !== "admin" && role !== "super_admin")) return;
@@ -173,13 +187,22 @@ export const Layout: FC<LayoutProps> = ({ children }) => {
 
             {/* ── Main Content ── */}
             <main className="main-content">
-                <Header />
+                <Header aiOpen={aiOpen} onToggleAi={toggleAiSidebar} />
                 <div className="content-scroll-area">
                     <div className="content-container">
                         {children}
                     </div>
                 </div>
             </main>
+
+            {/* ── Agentic AI Chat Sidebar ── */}
+            <AiSidebar
+                isOpen={aiOpen}
+                onClose={() => {
+                    setAiOpen(false);
+                    localStorage.setItem("schedulix_ai_sidebar_open", "false");
+                }}
+            />
         </div>
     );
 };

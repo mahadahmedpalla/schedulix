@@ -295,9 +295,9 @@ export const SettingsView = () => {
                                 <span className="material-symbols-outlined" style={{ fontSize: "1rem" }}>school</span>
                                 {batch_code || "No Cohort linked"}
                             </span>
-                            <span className="badge badge-outline" style={{ display: "inline-flex", gap: "0.3rem", alignItems: "center" }}>
+                            <span className="badge badge-outline" style={{ display: "inline-flex", gap: "0.3rem", alignItems: "center", textTransform: "capitalize" }}>
                                 <span className="material-symbols-outlined" style={{ fontSize: "1rem" }}>fingerprint</span>
-                                Student Account
+                                {role === "super_admin" ? "Super Admin" : role === "admin" ? "CR / Admin Account" : "Student Account"}
                             </span>
                         </div>
                     </div>
@@ -305,15 +305,15 @@ export const SettingsView = () => {
 
                 <div className="settings-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: "2rem" }}>
                     
-                    {/* ── Sub-Admin AI Key Settings ── */}
-                    {(role === "admin" || role === "super_admin") && (
+                    {/* ── AI Agent Key Settings (available for all authenticated users) ── */}
+                    {user && (
                         <div className="surface" style={{ padding: "2rem", borderRadius: "1rem", border: "1px solid var(--border)" }}>
                             <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", marginBottom: "1.5rem" }}>
                                 <span className="material-symbols-outlined" style={{ color: "var(--accent)", fontSize: "1.75rem" }}>smart_toy</span>
                                 <h4 style={{ fontSize: "1.15rem", fontWeight: 600, color: "var(--fg)" }}>AI Agent Settings</h4>
                             </div>
                             <p style={{ color: "var(--fg-muted)", fontSize: "0.85rem", marginBottom: "1.5rem" }}>
-                                Enter your Google Gemini API key to enable the natural-language Event AI Agent. This key is stored securely in your browser's local storage.
+                                Enter your Google Gemini or OpenRouter API key to power the Schedulix AI Sidebar Agent. Keys are stored locally in your browser.
                             </p>
                             
                             <div className="form-group" style={{ marginBottom: "1rem" }}>
